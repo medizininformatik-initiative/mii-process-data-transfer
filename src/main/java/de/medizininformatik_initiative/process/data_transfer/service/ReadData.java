@@ -29,6 +29,7 @@ import dev.dsf.bpe.v2.activity.ServiceTask;
 import dev.dsf.bpe.v2.client.dsf.DsfClient;
 import dev.dsf.bpe.v2.constants.NamingSystems;
 import dev.dsf.bpe.v2.service.DsfClientProvider;
+import dev.dsf.bpe.v2.service.OrganizationProvider;
 import dev.dsf.bpe.v2.service.TaskHelper;
 import dev.dsf.bpe.v2.variables.Variables;
 
@@ -64,6 +65,7 @@ public class ReadData implements ServiceTask, InitializingBean
 		variables.setString(ConstantsDataTransfer.BPMN_EXECUTION_VARIABLE_STATUS_TIMER_INTERVAL, statusTimerInterval);
 
 		Task task = variables.getStartTask();
+		String dicIdentifier = getDicIdentifier(api.getOrganizationProvider());
 		String dmsIdentifier = getDmsIdentifier(api.getTaskHelper(), task);
 		String consortiumIdentifier = getConsortiumIdentifier(api.getTaskHelper(), task);
 		String projectIdentifier = getProjectIdentifier(api.getTaskHelper(), task);
@@ -75,7 +77,7 @@ public class ReadData implements ServiceTask, InitializingBean
 				consortiumIdentifier, dmsIdentifier, projectIdentifier, statusTimerInterval,
 				api.getTaskHelper().getLocalVersionlessAbsoluteUrl(task));
 
-		DocumentReference documentReference = readDocumentReference(api, client, task, dmsIdentifier,
+		DocumentReference documentReference = readDocumentReference(api, client, task, dicIdentifier, dmsIdentifier,
 				projectIdentifier);
 
 		Stream<DataResource> attachments = readAttachments(client, documentReference);
@@ -117,6 +119,12 @@ public class ReadData implements ServiceTask, InitializingBean
 				.getIdentifier().getValue();
 	}
 
+	private String getDicIdentifier(OrganizationProvider organizationProvider)
+	{
+		return organizationProvider.getLocalOrganizationIdentifierValue()
+				.orElseThrow(() -> new IllegalArgumentException("Local organization identifier missing"));
+	}
+
 	private String getDmsIdentifier(TaskHelper helper, Task task)
 	{
 		return helper
@@ -133,7 +141,7 @@ public class ReadData implements ServiceTask, InitializingBean
 	}
 
 	private DocumentReference readDocumentReference(ProcessPluginApi api, DsfClient client, Task task,
-			String dmsIdentifier, String projectIdentifier)
+			String dicIdentifier, String dmsIdentifier, String projectIdentifier)
 	{
 		String projectIdentifierWithSystem = ConstantsBase.NAMINGSYSTEM_MII_PROJECT_IDENTIFIER + "|"
 				+ projectIdentifier;
@@ -141,11 +149,16 @@ public class ReadData implements ServiceTask, InitializingBean
 
 		List<DocumentReference> documentReferences = client.search(DocumentReference.class, identifierSearchParam)
 				.getEntry().stream().map(Bundle.BundleEntryComponent::getResource)
-				.filter(r -> r instanceof DocumentReference).map(r -> (DocumentReference) r).toList();
+				.filter(r -> r instanceof DocumentReference).map(r -> (DocumentReference) r)
+				.filter(d -> d.getAuthor().stream()
+						.anyMatch(a -> a.hasIdentifier()
+								&& NamingSystems.OrganizationIdentifier.SID.equals(a.getIdentifier().getSystem())
+								&& dicIdentifier != null && dicIdentifier.equals(a.getIdentifier().getValue())))
+				.toList();
 
 		if (documentReferences.isEmpty())
 			throw new RuntimeException("Could not find DocumentReference with project-identifier '" + projectIdentifier
-					+ "' for DMS  '" + dmsIdentifier + "'");
+					+ " of DIC '" + dicIdentifier + "' for DMS  '" + dmsIdentifier + "'");
 
 		DocumentReference documentReference = documentReferences.getFirst();
 
@@ -155,9 +168,9 @@ public class ReadData implements ServiceTask, InitializingBean
 					api.getTaskHelper().getLocalVersionlessAbsoluteUrl(task));
 
 		api.getDataLogger()
-				.log("DocumentReference with project-identifier '" + projectIdentifier + "' for DMS  '" + dmsIdentifier
-						+ "' and Task '" + api.getTaskHelper().getLocalVersionlessAbsoluteUrl(task) + "'",
-						documentReference);
+				.log("DocumentReference with project-identifier '" + projectIdentifier + " of DIC '" + dicIdentifier
+						+ "' for DMS  '" + dmsIdentifier + "' and Task '"
+						+ api.getTaskHelper().getLocalVersionlessAbsoluteUrl(task) + "'", documentReference);
 		return documentReference;
 	}
 
