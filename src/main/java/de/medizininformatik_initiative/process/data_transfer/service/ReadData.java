@@ -60,6 +60,7 @@ public class ReadData extends AbstractServiceDelegate implements InitializingBea
 	protected void doExecute(DelegateExecution execution, Variables variables)
 	{
 		Task task = variables.getStartTask();
+		String dicIdentifier = getDicIdentifier();
 		String dmsIdentifier = getDmsIdentifier(task);
 		String consortiumIdentifier = getConsortiumIdentifier(task);
 		String projectIdentifier = getProjectIdentifier(task, dmsIdentifier);
@@ -70,7 +71,8 @@ public class ReadData extends AbstractServiceDelegate implements InitializingBea
 
 		try
 		{
-			DocumentReference documentReference = readDocumentReference(dmsIdentifier, projectIdentifier, task.getId());
+			DocumentReference documentReference = readDocumentReference(dicIdentifier, dmsIdentifier, projectIdentifier,
+					task.getId());
 			Stream<DataResource> attachments = readAttachments(documentReference, projectIdentifier);
 			List<Resource> resources = getResources(attachments, dmsIdentifier, projectIdentifier, task.getId());
 
@@ -123,6 +125,12 @@ public class ReadData extends AbstractServiceDelegate implements InitializingBea
 				.getIdentifier().getValue();
 	}
 
+	private String getDicIdentifier()
+	{
+		return api.getOrganizationProvider().getLocalOrganizationIdentifierValue()
+				.orElseThrow(() -> new IllegalArgumentException("Local organization identifier missing"));
+	}
+
 	private String getDmsIdentifier(Task task)
 	{
 		return api.getTaskHelper()
@@ -132,26 +140,36 @@ public class ReadData extends AbstractServiceDelegate implements InitializingBea
 				.getIdentifier().getValue();
 	}
 
-	private DocumentReference readDocumentReference(String dmsIdentifier, String projectIdentifier, String taskId)
+	private DocumentReference readDocumentReference(String dicIdentifier, String dmsIdentifier,
+			String projectIdentifier, String taskId)
 	{
 		List<DocumentReference> documentReferences = fhirClientFactory.getStandardFhirClient()
 				.searchDocumentReferences(ConstantsBase.NAMINGSYSTEM_MII_PROJECT_IDENTIFIER, projectIdentifier)
 				.getEntry().stream().map(Bundle.BundleEntryComponent::getResource)
-				.filter(r -> r instanceof DocumentReference).map(r -> (DocumentReference) r).toList();
+				.filter(r -> r instanceof DocumentReference).map(r -> (DocumentReference) r)
+				.filter(d -> d.getAuthor().stream()
+						.anyMatch(a -> a.hasIdentifier()
+								&& NamingSystems.OrganizationIdentifier.SID.equals(a.getIdentifier().getSystem())
+								&& dicIdentifier != null && dicIdentifier.equals(a.getIdentifier().getValue())))
+				.toList();
 
 		if (documentReferences.isEmpty())
-			throw new IllegalArgumentException("Could not find any DocumentReference with matching project-identifier");
+			throw new IllegalArgumentException(
+					"Could not find any DocumentReference with matching project-identifier of DIC '" + dicIdentifier
+							+ "'");
 
 		if (documentReferences.size() > 1)
 			logger.warn(
-					"Found {} DocumentReferences for DMS '{}' and project-identifier '{}' on FHIR store with baseURL '{}' referenced in Task with id '{}', using the first ('{}')",
-					documentReferences.size(), dmsIdentifier, projectIdentifier, fhirClientFactory.getFhirBaseUrl(),
-					taskId, documentReferences.get(0).getIdElement().getValue());
+					"Found {} DocumentReferences of DIC '{}' for DMS '{}' and project-identifier '{}' on FHIR store with baseURL '{}' referenced in Task with id '{}', using the first ('{}')",
+					documentReferences.size(), dicIdentifier, dmsIdentifier, projectIdentifier,
+					fhirClientFactory.getFhirBaseUrl(), taskId, documentReferences.get(0).getIdElement().getValue());
 
 		DocumentReference documentReference = documentReferences.get(0);
-		dataLogger.logResource("DocumentReference for DMS '" + dmsIdentifier + "' and project-identifier '"
-				+ projectIdentifier + "' on FHIR store with baseURL '" + fhirClientFactory.getFhirBaseUrl()
-				+ "' referenced in Task with id '" + taskId + "'", documentReference);
+		dataLogger.logResource(
+				"DocumentReference of DIC '" + dicIdentifier + "' for DMS '" + dmsIdentifier
+						+ "' and project-identifier '" + projectIdentifier + "' on FHIR store with baseURL '"
+						+ fhirClientFactory.getFhirBaseUrl() + "' referenced in Task with id '" + taskId + "'",
+				documentReference);
 
 		return documentReference;
 	}
